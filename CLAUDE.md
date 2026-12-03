@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A pure-frontend PWA personal accounting app (日日記帳) targeting Traditional Chinese users. No build system, no dependencies, no tests — just `index.html` + `app.js` + `styles.css` + service worker. UI strings are in zh-Hant; currency is TWD.
+A pure-frontend PWA personal accounting app (日日記帳) targeting Traditional Chinese users. No build system, no dependencies — just `index.html` + `app.js` + `styles.css` + service worker. UI strings are in zh-Hant; currency is TWD.
 
 ## Running locally
 
@@ -21,13 +21,30 @@ There is no test runner or linter. After editing `app.js`, run:
 
 ```
 node --check app.js
+node --test tests/app-integrity.test.mjs
+```
+
+`tests/app-integrity.test.mjs`(2026-12-04 加)擋四件事:殼層檔不是 UTF-8、app.js 語法錯誤、表情符號或 `${…}` 被吃掉的殘骸、`APP_VERSION` 與 index.html 頁尾版本/更新紀錄第一條不一致。
+
+> ⚠ **2026-05-12 事故**:檔尾一段新功能是用 PowerShell 字串寫進 app.js 的 ⇒ 存成 Big5、反引號與 `${…}` 被吃掉,整支 app.js 語法錯誤,**整個 App 打開就不能用,壞了將近 7 個月**(舊用戶靠 SW 快取的 v20 撐著,新用戶全壞)。2026-12-04 v1.1.1 修好。**改這支 repo 的檔不要用 PowerShell 的 Add-Content / Set-Content / 雙引號字串寫入**。
+
+### 版本號與更新紀錄
+
+`app.js` 頂端 `APP_VERSION`、`index.html` 頁尾 `<summary>版本 vX.Y.Z(日期)· 更新紀錄</summary>`、更新紀錄第一條三處同號。每次上新功能:三處一起改、在更新紀錄最上面加一條白話,並 bump SW。
+
+### 部署
+
+Cloudflare Pages 專案 `accountingbook`,**直接上傳、沒接 GitHub**(push 不會自動部署)。只上傳殼層檔(index.html、app.js、styles.css、service-worker.js、manifest.webmanifest、icons/),不要把 tests/、CLAUDE.md 傳上去:
+
+```
+npx wrangler pages deploy <只含殼層檔的資料夾> --project-name accountingbook --branch main
 ```
 
 For UI changes, the only meaningful verification is opening the page in a browser and exercising the affected feature.
 
 ## Service worker cache versioning
 
-`service-worker.js` has `CACHE_NAME = "ledger-pwa-vN"`. **Bump N whenever you change `index.html`, `app.js`, or `styles.css`**, otherwise installed PWAs will keep serving stale assets. The activate handler deletes any cache whose name doesn't match the current `CACHE_NAME`, so bumping is the only step needed. Current version: **v20**.
+`service-worker.js` has `CACHE_NAME = "ledger-pwa-vN"`. **Bump N whenever you change `index.html`, `app.js`, or `styles.css`**, otherwise installed PWAs will keep serving stale assets. The activate handler deletes any cache whose name doesn't match the current `CACHE_NAME`, so bumping is the only step needed. Current version: **v21**(2026-12-04,app v1.1.1).
 
 ## Architecture
 

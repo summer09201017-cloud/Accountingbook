@@ -7,6 +7,7 @@ const RECURRING_STORAGE_KEY = "ledger_recurring_v1";
 const PREFS_STORAGE_KEY = "ledger_prefs_v1";
 const CATEGORY_ICON_STORAGE_KEY = "ledger_category_icons_v1";
 const ACHIEVEMENTS_STORAGE_KEY = "ledger_achievements_v1";
+const APP_VERSION = "1.1.1"; // 跟 index.html 頁尾的版本與更新紀錄連動(tests/app-integrity.test.mjs 會擋不一致)
 const REMINDER_STORAGE_KEY = "ledger_reminder_v1";
 const UNDO_TIMEOUT_MS = 5000;
 const TREND_MONTHS = 6;
@@ -438,6 +439,7 @@ function init() {
   setupStorageWarning();
   setupPinLock();
   setupNlpInput();
+  setupNoteDatalist();
 
   registerServiceWorker();
   render();
@@ -524,6 +526,7 @@ function onCreateEntry(event) {
   render();
   checkAchievements();
   updateStorageWarning();
+  setupNoteDatalist();
   showToast("已加入一筆記帳。");
 }
 
@@ -784,15 +787,10 @@ function renderList(entries) {
 
     const account = entry.account || DEFAULT_ACCOUNTS[0];
     const icon = getCategoryIcon(entry.type, entry.category);
-    let notePart = entry.note ? `・${entry.note}` : "";
+    const notePart = entry.note ? `・${formatNoteHtml(entry.note)}` : "";
     
-    // Tag formatting
-    if (notePart) {
-      notePart = notePart.replace(/#(\S+)/g, '<span class="tag-highlight">#$1</span>');
-    }
-
     const recurringPart = entry.recurringId ? "・🔁" : "";
-    meta.innerHTML = `${formatDate(entry.date)}・${icon} ${entry.category}・${account}${notePart}${recurringPart}`;
+    meta.innerHTML = `${escapeHtml(formatDate(entry.date))}・${escapeHtml(icon)} ${escapeHtml(entry.category)}・${escapeHtml(account)}${notePart}${recurringPart}`;
 
     editBtn.dataset.id = entry.id;
     deleteBtn.dataset.id = entry.id;
@@ -1730,6 +1728,7 @@ function applyTheme() {
       theme === "dark" ? "切換為淺色模式" : "切換為深色模式"
     );
   }
+  syncMetaThemeColor();
 }
 
 function toggleTheme() {
@@ -3316,9 +3315,7 @@ function persistReminder() {
   localStorage.setItem(REMINDER_STORAGE_KEY, JSON.stringify(state.reminder));
 }
 
-function checkAchievements() {
-  // Not yet implemented — documented in CLAUDE.md but not built.
-}
+// checkAchievements() 在檔尾「No Spend Challenge」那段。
 
 function renderDonutChart() {
   // Not yet implemented — documented in CLAUDE.md but not built.
@@ -3350,32 +3347,59 @@ function setupReminder() {
 
 init();
 // --- New Features Implementation ---
+// 2026-12-04 修復(v1.1.1):這一段在 2026-05-12/13 被用 Big5 編碼寫進檔案,
+// 字串裡的反引號與 ${…} 也被吃掉 ⇒ 整支 app.js 載入就語法錯誤、整個 App 不能用。
+// 已改回 UTF-8、依前後文補回字串變數;原本「在 init() 之後才覆寫函式」的寫法
+// (有的根本沒生效、有的重複綁事件)改成一般函式,由 init()/onCreateEntry()/applyTheme() 直接呼叫。
+// ⚠ 改這支檔不要用 PowerShell 的 Add-Content / Set-Content / 雙引號字串寫入:
+//   預設編碼不是 UTF-8,而且反引號和 $ 是它的特殊字元。tests/app-integrity.test.mjs 會擋。
+
+function readExpenseSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('expense-settings') || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+// expense-settings 只存主題色(裝置層偏好,掉了重選即可),刻意不進備份 JSON。backup-chain:ok
+// ledger_pin 也刻意不進備份:還原到別台裝置時不該順便帶上這台的鎖。
+function saveExpenseSettings(settings) {
+  try {
+    localStorage.setItem('expense-settings', JSON.stringify(settings));
+  } catch {}
+}
 
 // 1. Theme Picker & Version Check
 function setupThemePicker() {
   if (!els.themeSwatches) return;
-  const settings = JSON.parse(localStorage.getItem('expense-settings') || '{}');
-  
+  const settings = readExpenseSettings();
+
+  // 連續 30 天無消費解鎖的金色主題
+  if (state.achievementsUnlocked.has('nospend_30')) addGoldSwatch();
+
   const updateActiveSwatch = (color) => {
     els.themeSwatches.querySelectorAll('.theme-swatch').forEach(s => s.classList.remove('active'));
-    const target = els.themeSwatches.querySelector([data-color="\"]);
+    if (!/^[a-z]+$/.test(String(color))) return;
+    const target = els.themeSwatches.querySelector(`[data-color="${color}"]`);
     if (target) target.classList.add('active');
   };
-  
+
   if (settings.accentColor) updateActiveSwatch(settings.accentColor);
 
   els.themeSwatches.addEventListener('click', (e) => {
     const btn = e.target.closest('.theme-swatch');
     if (!btn) return;
-    
+
     const color = btn.dataset.color;
     if (color === 'custom') {
-      els.customColorInput.click();
+      if (els.customColorInput) els.customColorInput.click();
       return;
     }
-    
+
     settings.accentColor = color;
-    localStorage.setItem('expense-settings', JSON.stringify(settings));
+    saveExpenseSettings(settings);
     updateActiveSwatch(color);
     window.location.reload(); // Reload to apply preload script
   });
@@ -3385,10 +3409,10 @@ function setupThemePicker() {
       const hex = e.target.value;
       settings.accentColor = 'custom';
       settings.accentCustomHex = hex;
-      localStorage.setItem('expense-settings', JSON.stringify(settings));
-      
+      saveExpenseSettings(settings);
+
       if (els.themeFeedbackText) {
-        els.themeFeedbackText.textContent = \�w�M�Φۭq��X \�A�N�󭫷s���J��ͮ�\;
+        els.themeFeedbackText.textContent = `已套用自訂色碼 ${hex}，將於重新載入後生效`;
         setTimeout(() => window.location.reload(), 800);
       } else {
         window.location.reload();
@@ -3397,13 +3421,32 @@ function setupThemePicker() {
   }
 }
 
-function checkVersionUpdate() {
-  const currentVersion = '1.1.0';
-  const lastVersion = localStorage.getItem('ledger_version');
-  if (lastVersion !== currentVersion) {
-    showToast(\?? ��s���\�I�ثe���� \�A�s�W�F���ҡB�ۭq�D�D��P�O�b�p���F���\��I\, { duration: 5000 });
-    localStorage.setItem('ledger_version', currentVersion);
+function addGoldSwatch() {
+  if (!els.themeSwatches || els.themeSwatches.querySelector('[data-color="gold"]')) return;
+  els.themeSwatches.insertAdjacentHTML(
+    'beforeend',
+    '<button type="button" class="theme-swatch" data-color="gold" style="background: linear-gradient(135deg, #FFD700, #FDB931, #9E7B15);" aria-label="榮耀燙金 (30天成就解鎖)"></button>'
+  );
+  if (readExpenseSettings().accentColor === 'gold') {
+    const gold = els.themeSwatches.querySelector('[data-color="gold"]');
+    els.themeSwatches.querySelectorAll('.theme-swatch').forEach(s => s.classList.remove('active'));
+    if (gold) gold.classList.add('active');
   }
+}
+
+function checkVersionUpdate() {
+  let lastVersion = null;
+  try {
+    lastVersion = localStorage.getItem('ledger_version');
+  } catch {}
+  if (lastVersion === APP_VERSION) return;
+  // 第一次打開、還沒有任何記帳的人,不用跳「已更新」
+  if (state.entries.length > 0) {
+    showToast(`🎉 已更新到版本 ${APP_VERSION}:新增一句話快速記帳、#標籤、主題色、PIN 碼鎖與預算小表情!`, { duration: 5000 });
+  }
+  try {
+    localStorage.setItem('ledger_version', APP_VERSION);
+  } catch {}
 }
 
 // 2. Storage Warning
@@ -3417,51 +3460,71 @@ async function updateStorageWarning() {
     const estimate = await navigator.storage.estimate();
     const usageMB = (estimate.usage / (1024 * 1024)).toFixed(2);
     const quotaMB = (estimate.quota / (1024 * 1024)).toFixed(2);
-    const ratio = estimate.usage / estimate.quota;
-    
-    els.storageUsageText.textContent = \�w�ϥ� \ MB / \ MB\;
+    const ratio = estimate.quota ? estimate.usage / estimate.quota : 0;
+
+    els.storageUsageText.textContent = `已使用 ${usageMB} MB / ${quotaMB} MB`;
     const pct = Math.min(ratio * 100, 100);
-    els.storageBar.style.width = \\%\;
-    
+    els.storageBar.style.width = `${pct}%`;
+
     if (ratio > 0.8) {
       els.storageBar.style.background = 'var(--expense-500)';
       els.storageUsageText.style.color = 'var(--expense-500)';
-      els.storageUsageText.textContent += ' (�Ŷ��Y�N�����A��ĳ�ƥ�)';
+      els.storageUsageText.textContent += ' (空間即將不足，建議備份)';
     } else {
       els.storageBar.style.background = 'var(--primary)';
       els.storageUsageText.style.color = 'var(--ink-500)';
     }
   } catch (e) {
-    els.storageUsageText.textContent = '�L�k�p��';
+    els.storageUsageText.textContent = '無法計算';
   }
 }
 
 // 3. PIN Lock
+function getSavedPin() {
+  try {
+    return localStorage.getItem('ledger_pin');
+  } catch {
+    return null;
+  }
+}
+
 function setupPinLock() {
-  const savedPin = localStorage.getItem('ledger_pin');
   let currentInput = '';
   let isSettingPin = false;
   let settingPinStep = 0; // 0: Enter new, 1: Confirm new
   let newPinBuffer = '';
 
-  if (savedPin && els.pinLockOverlay) {
+  const pinTitle = document.getElementById('pinLockTitle');
+  const setTitle = (text) => {
+    if (pinTitle) pinTitle.textContent = text;
+  };
+  const refreshToggleLabel = () => {
+    if (els.pinLockToggleBtn) {
+      els.pinLockToggleBtn.textContent = getSavedPin() ? '🔓 停用 PIN 碼鎖' : '🔐 啟用 PIN 碼鎖';
+    }
+  };
+
+  if (getSavedPin() && els.pinLockOverlay) {
     els.pinLockOverlay.hidden = false;
   }
 
   if (els.pinLockToggleBtn) {
-    els.pinLockToggleBtn.textContent = savedPin ? '?? ���� PIN �X��' : '?? �ҥ� PIN �X��';
+    refreshToggleLabel();
     els.pinLockToggleBtn.addEventListener('click', () => {
-      if (savedPin) {
-        localStorage.removeItem('ledger_pin');
-        els.pinLockToggleBtn.textContent = '?? �ҥ� PIN �X��';
-        showToast('�w���� PIN �X��');
-      } else {
+      // 每次按都重讀,設定或停用之後不用重開頁面
+      if (getSavedPin()) {
+        try {
+          localStorage.removeItem('ledger_pin');
+        } catch {}
+        refreshToggleLabel();
+        showToast('已停用 PIN 碼鎖');
+      } else if (els.pinLockOverlay) {
         isSettingPin = true;
         settingPinStep = 0;
         currentInput = '';
         newPinBuffer = '';
         els.pinLockOverlay.hidden = false;
-        document.getElementById('pinLockTitle').textContent = '�г]�w 4 ��� PIN �X';
+        setTitle('請設定 4 位數 PIN 碼');
         updatePinDots(0);
       }
     });
@@ -3471,7 +3534,7 @@ function setupPinLock() {
     els.pinNumpad.addEventListener('click', (e) => {
       const btn = e.target.closest('.pin-key');
       if (!btn) return;
-      
+
       const val = btn.dataset.val;
       if (btn.id === 'pinCancelBtn') {
         if (isSettingPin) {
@@ -3481,18 +3544,18 @@ function setupPinLock() {
         }
         return; // Cannot cancel if unlocking
       }
-      
+
       if (val === 'del') {
         currentInput = currentInput.slice(0, -1);
         updatePinDots(currentInput.length);
         return;
       }
-      
+
       if (currentInput.length < 4) {
         currentInput += val;
         updatePinDots(currentInput.length);
       }
-      
+
       if (currentInput.length === 4) {
         setTimeout(() => handlePinSubmit(), 200);
       }
@@ -3510,40 +3573,47 @@ function setupPinLock() {
   }
 
   function handlePinSubmit() {
+    if (currentInput.length !== 4) return;
     if (isSettingPin) {
       if (settingPinStep === 0) {
         newPinBuffer = currentInput;
         currentInput = '';
         settingPinStep = 1;
-        document.getElementById('pinLockTitle').textContent = '�ЦA����J�H�T�{';
+        setTitle('請再次輸入以確認');
         updatePinDots(0);
       } else {
         if (currentInput === newPinBuffer) {
-          localStorage.setItem('ledger_pin', currentInput);
+          try {
+            localStorage.setItem('ledger_pin', currentInput);
+          } catch {}
           isSettingPin = false;
+          currentInput = '';
           els.pinLockOverlay.hidden = true;
-          els.pinLockToggleBtn.textContent = '?? ���� PIN �X��';
-          showToast('�w�]�w PIN �X��');
+          refreshToggleLabel();
+          setTitle('請輸入 PIN 碼');
+          showToast('已設定 PIN 碼鎖');
         } else {
           currentInput = '';
           settingPinStep = 0;
-          document.getElementById('pinLockTitle').textContent = '�K�X���@�P�A�Э��s�]�w';
+          setTitle('密碼不一致，請重新設定');
           updatePinDots(0);
           if (els.pinError) {
-            els.pinError.textContent = '�K�X���@�P';
+            els.pinError.textContent = '密碼不一致';
             els.pinError.hidden = false;
           }
         }
       }
     } else {
       // Unlocking
-      if (currentInput === savedPin) {
+      if (currentInput === getSavedPin()) {
+        currentInput = '';
+        updatePinDots(0);
         els.pinLockOverlay.hidden = true;
       } else {
         currentInput = '';
         updatePinDots(0);
         if (els.pinError) {
-          els.pinError.textContent = '�K�X���~�A�Э���';
+          els.pinError.textContent = '密碼錯誤，請重試';
           els.pinError.hidden = false;
         }
       }
@@ -3558,106 +3628,96 @@ function setupNlpInput() {
     if (e.key === 'Enter') {
       const text = els.nlpInput.value.trim();
       if (!text) return;
-      
+
       // Basic NLP Regex
       // Look for amount (last number)
       const amountMatch = text.match(/\d+$/) || text.match(/\d+/);
       const amount = amountMatch ? amountMatch[0] : '';
-      
+
       // Look for dates
       let dateStr = toDateInputValue(new Date());
-      if (text.includes('�Q��')) {
+      if (text.includes('昨天')) {
         const d = new Date(); d.setDate(d.getDate() - 1);
         dateStr = toDateInputValue(d);
-      } else if (text.includes('�e��')) {
+      } else if (text.includes('前天')) {
         const d = new Date(); d.setDate(d.getDate() - 2);
         dateStr = toDateInputValue(d);
       }
-      
-      let note = text.replace(amount, '').replace(/�Q��|�e��/g, '').trim();
-      
+
+      let note = text.replace(amount, '').replace(/昨天|前天/g, '').trim();
+
       els.typeInput.value = 'expense';
       syncCategoryOptions('expense');
       applyLastAccountPref();
-      
+
       els.amountInput.value = amount;
       els.dateInput.value = dateStr;
       els.noteInput.value = note;
-      
+
       updateAmountPreview();
-      updateHint('�w�z�L�۵M�y���ѪR�a�J�A�нT�{��e�X�C', false);
+      updateHint('已透過自然語言解析帶入，請確認後送出。', false);
       els.nlpInput.value = '';
     }
   });
 }
 
-// 7. Override checkAchievements for No Spend Challenge
-const originalCheckAchievements = checkAchievements;
-checkAchievements = function() {
-  if (typeof originalCheckAchievements === 'function') {
-    originalCheckAchievements();
-  }
-  
-  // No spend streak calculation
-  let currentStreak = 0;
+// 7. No Spend Challenge(連續無消費)
+// 從「昨天」往回數(今天還沒過完不算),只算開始記帳那天之後的日子;
+// 原本從今天算、而且沒有起點,新用戶第一次記帳就會直接解鎖 30 天。
+function countNoSpendStreak() {
+  const dates = state.entries.map(e => e && e.date).filter(Boolean).sort();
+  if (!dates.length) return 0;
+  const firstDate = dates[0];
+  const expenseDates = new Set(state.entries.filter(e => e.type === 'expense').map(e => e.date));
   const today = new Date();
-  today.setHours(0,0,0,0);
-  
-  // Create a map of dates with expenses
-  const expenseDates = new Set();
-  state.entries.forEach(e => {
-    if (e.type === 'expense') expenseDates.add(e.date);
-  });
-  
-  // Count backwards from yesterday (don't count today until it's over, or just count backwards including today if we want to be generous)
-  for (let i=0; i<30; i++) {
+  today.setHours(0, 0, 0, 0);
+  let streak = 0;
+  for (let i = 1; i <= 400; i++) {
     const d = new Date(today);
     d.setDate(d.getDate() - i);
-    const dateStr = toDateInputValue(d);
-    
-    // Check if we have any entries on this date to know the app was used, 
-    // but no expenses. Actually, a true streak means NO expenses logged.
-    if (!expenseDates.has(dateStr)) {
-      currentStreak++;
-    } else {
-      break;
-    }
+    const key = toDateInputValue(d);
+    if (key < firstDate || expenseDates.has(key)) break;
+    streak++;
   }
-  
-  if (currentStreak >= 3) {
-    if (!state.achievementsUnlocked.has("nospend_3")) {
-      state.achievementsUnlocked.add("nospend_3");
-      persistAchievements();
-      showAchievementPopup("nospend_3");
-    }
+  return streak;
+}
+
+function showAchievementPopup(id, label) {
+  showToast(`🏆 解鎖成就:${label || id}`, { duration: 4000 });
+}
+
+function unlockAchievement(id, label) {
+  if (state.achievementsUnlocked.has(id)) return false;
+  state.achievementsUnlocked.add(id);
+  persistAchievements();
+  showAchievementPopup(id, label);
+  return true;
+}
+
+function checkAchievements() {
+  const streak = countNoSpendStreak();
+  if (streak >= 3) unlockAchievement('nospend_3', '連續 3 天無消費');
+  if (streak >= 30) {
+    unlockAchievement('nospend_30', '榮耀燙金！連續 30 天無消費');
+    addGoldSwatch();
   }
-};
+}
 
 // --- P0 Follow-up Features ---
 
-// 1. Sync Theme Color to Meta
+// 1. Sync Theme Color to Meta(由 applyTheme() 呼叫)
 function syncMetaThemeColor() {
   setTimeout(() => {
     const isDark = document.documentElement.dataset.theme === 'dark';
     const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#2b7a78';
-    let meta = document.querySelector('meta[name="theme-color"]');
+    const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      // If dark mode, maybe use surface color, or just primary
       meta.setAttribute('content', isDark ? '#121212' : primaryColor);
     }
   }, 50);
 }
 
-const originalApplyThemeForMeta = applyTheme;
-applyTheme = function() {
-  originalApplyThemeForMeta();
-  syncMetaThemeColor();
-};
-// Initial sync
-syncMetaThemeColor();
-
-
-// 2. Note Datalist
+// 2. Note Datalist(常用備註,由 init() 與 onCreateEntry() 呼叫)
 function setupNoteDatalist() {
   const dataListId = 'frequentNotesList';
   let dl = document.getElementById(dataListId);
@@ -3666,21 +3726,21 @@ function setupNoteDatalist() {
     dl.id = dataListId;
     document.body.appendChild(dl);
   }
-  
+
   if (els.noteInput) {
     els.noteInput.setAttribute('list', dataListId);
   }
 
   const noteFreq = {};
   state.entries.forEach(e => {
-    if (e.note && e.note.trim()) {
-      const note = e.note.trim();
+    if (e.note && String(e.note).trim()) {
+      const note = String(e.note).trim();
       noteFreq[note] = (noteFreq[note] || 0) + 1;
     }
   });
 
-  const sortedNotes = Object.keys(noteFreq).sort((a,b) => noteFreq[b] - noteFreq[a]).slice(0, 20);
-  
+  const sortedNotes = Object.keys(noteFreq).sort((a, b) => noteFreq[b] - noteFreq[a]).slice(0, 20);
+
   dl.innerHTML = '';
   sortedNotes.forEach(n => {
     const opt = document.createElement('option');
@@ -3689,83 +3749,10 @@ function setupNoteDatalist() {
   });
 }
 
-const originalOnCreateEntryForDatalist = onCreateEntry;
-onCreateEntry = function(event) {
-  originalOnCreateEntryForDatalist(event);
-  setupNoteDatalist();
-};
-setupNoteDatalist();
-
-
-// 3. 30 Days Streak Gold Theme
-const goldThemeHtml = '<button type="button" class="theme-swatch" data-color="gold" style="background: linear-gradient(135deg, #FFD700, #FDB931, #9E7B15);" aria-label="�aģ�S�� (30�Ѧ��N����)"></button>';
-
-checkAchievements = function() {
-  if (typeof originalCheckAchievements === 'function') {
-    originalCheckAchievements();
-  }
-  
-  let currentStreak = 0;
-  const today = new Date();
-  today.setHours(0,0,0,0);
-  
-  const expenseDates = new Set();
-  state.entries.forEach(e => {
-    if (e.type === 'expense') expenseDates.add(e.date);
-  });
-  
-  for (let i=0; i<300; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const dateStr = toDateInputValue(d);
-    
-    if (!expenseDates.has(dateStr)) {
-      currentStreak++;
-    } else {
-      break;
-    }
-  }
-  
-  if (currentStreak >= 3 && !state.achievementsUnlocked.has("nospend_3")) {
-    state.achievementsUnlocked.add("nospend_3");
-    persistAchievements();
-    showAchievementPopup("nospend_3", "�s�� 3 �ѵL���O");
-  }
-  
-  if (currentStreak >= 30) {
-    if (!state.achievementsUnlocked.has("nospend_30")) {
-      state.achievementsUnlocked.add("nospend_30");
-      persistAchievements();
-      showAchievementPopup("nospend_30", "�aģ�S���I�s�� 30 �ѵL���O");
-    }
-    // Unlock Gold Theme
-    if (els.themeSwatches && !els.themeSwatches.querySelector('[data-color="gold"]')) {
-      els.themeSwatches.insertAdjacentHTML('beforeend', goldThemeHtml);
-    }
-  }
-};
-
-// Also apply Gold Theme colors when active
-const originalSetupThemePicker = setupThemePicker;
-setupThemePicker = function() {
-  originalSetupThemePicker();
-  
-  // If we already have 30 days streak, append the button
-  if (state.achievementsUnlocked.has("nospend_30")) {
-    if (els.themeSwatches && !els.themeSwatches.querySelector('[data-color="gold"]')) {
-      els.themeSwatches.insertAdjacentHTML('beforeend', goldThemeHtml);
-    }
-  }
-  
-  const settings = JSON.parse(localStorage.getItem('expense-settings') || '{}');
-  if (settings.accentColor === 'gold') {
-    document.documentElement.style.setProperty('--primary', '#DAA520');
-    document.documentElement.style.setProperty('--primary-hover', '#B8860B');
-    document.documentElement.setAttribute('data-accent', 'gold');
-    syncMetaThemeColor();
-  }
-};
-
-// Re-run setupThemePicker to apply gold logic if needed
-setTimeout(setupThemePicker, 100);
-
+// 備註裡的 #標籤 上色;其餘字一律跳脫,避免還原別人給的 JSON 時塞進 HTML
+function formatNoteHtml(note) {
+  return String(note)
+    .split(/(#\S+)/g)
+    .map((part, i) => (i % 2 ? `<span class="tag-highlight">${escapeHtml(part)}</span>` : escapeHtml(part)))
+    .join('');
+}

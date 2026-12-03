@@ -33,7 +33,8 @@
           cyan: ['#06b6d4', '#0891b2'],
           teal: ['#14b8a6', '#0d9488'],
           indigo: ['#6366f1', '#4f46e5'],
-          yellow: ['#eab308', '#ca8a04']
+          yellow: ['#eab308', '#ca8a04'],
+          gold: ['#DAA520', '#B8860B']
         };
         if (parsed.accentColor === 'custom' && typeof parsed.accentCustomHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.accentCustomHex)) {
           var hex = parsed.accentCustomHex.replace('#', '');
@@ -465,6 +466,17 @@
         </div>
       </section>
     </main>
+
+    <footer class="app-footer">
+      <details class="app-changelog">
+        <summary>版本 v1.1.1(2026-12-04)· 更新紀錄</summary>
+        <ul>
+          <li><b>v1.1.1(2026-12-04)</b>:修好「打開就整頁不能用」的問題;一句話快速記帳、主題色、PIN 碼鎖等新功能恢復正常。</li>
+          <li><b>v1.1.0(2026-05-13)</b>:新增一句話快速記帳、#標籤、主題色、PIN 碼鎖、預算小表情、連續無消費挑戰與金色主題(這版上線後打不開,v1.1.1 修好)。</li>
+          <li><b>v1.0(2026-05-11)</b>:記帳、預算、圖表、週期記帳、照片附件、離線使用。</li>
+        </ul>
+      </details>
+    </footer>
   </div>
 
   <button class="fab" id="fabBtn" type="button" aria-label="新增記帳" hidden>+</button>

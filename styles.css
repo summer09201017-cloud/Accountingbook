@@ -3022,3 +3022,22 @@ select:focus {
   border-radius: 4px;
   margin: 0 2px;
 }
+
+/* 頁尾版本號與更新紀錄(2026-12-04) */
+.app-footer {
+  margin: 24px auto 8px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+.app-changelog summary {
+  cursor: pointer;
+  padding: 8px;
+}
+.app-changelog ul {
+  text-align: left;
+  max-width: 640px;
+  margin: 8px auto 0;
+  padding-left: 1.4em;
+  line-height: 1.7;
+}
